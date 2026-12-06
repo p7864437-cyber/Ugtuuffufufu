@@ -1,0 +1,55 @@
+# Converts an uploaded project zip into a signed APK.
+# Usage:
+#   1. Put the zip in the repo at uploads/IranianCarRacing.zip
+#   2. Actions → "Zip to APK" → Run workflow
+# Required secrets:
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_USER, ANDROID_KEYSTORE_PASSWORD
+name: Zip to APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      zip_path:
+        description: "Path to the project zip inside the repo"
+        required: true
+        default: "uploads/IranianCarRacing.zip"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.3
+    env:
+      GODOT_ANDROID_KEYSTORE_RELEASE_USER: ${{ secrets.ANDROID_KEYSTORE_USER }}
+      GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract project zip
+        run: |
+          test -f "${{ inputs.zip_path }}" || { echo "Zip not found: ${{ inputs.zip_path }}"; exit 1; }
+          rm -rf "$RUNNER_TEMP/extracted"
+          unzip -q "${{ inputs.zip_path }}" -d "$RUNNER_TEMP/extracted"
+          PROJECT_FILE=$(find "$RUNNER_TEMP/extracted" -name project.godot | head -n 1)
+          test -n "$PROJECT_FILE" || { echo "project.godot not found in zip"; exit 1; }
+          echo "PROJECT_DIR=$(dirname "$PROJECT_FILE")" >> "$GITHUB_ENV"
+
+      - name: Restore signing keystore
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+
+      - name: Import and export signed APK
+        run: |
+          cd "$PROJECT_DIR"
+          godot --headless --import || true
+          mkdir -p build/android
+          godot --headless --export-release "Android Release" build/android/IranianCarRacing-1.0.0.apk
+          ls -lh build/android/IranianCarRacing-1.0.0.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: IranianCarRacing-apk
+          path: ${{ env.PROJECT_DIR }}/build/android/IranianCarRacing-1.0.0.apk
